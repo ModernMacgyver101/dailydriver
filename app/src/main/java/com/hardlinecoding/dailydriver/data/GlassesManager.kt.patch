@@ -1,0 +1,270 @@
+--- app/src/main/java/com/hardlinecoding/dailydriver/data/GlassesManager.kt
++++ app/src/main/java/com/hardlinecoding/dailydriver/data/GlassesManager.kt
+@@ -34,16 +34,23 @@
+     val isGlassesConnected: Boolean = false,
+     val isRingConnected: Boolean = false,
+     val isCaseConnected: Boolean = false,
+     val isSyncing: Boolean = false,
+     val isWorn: Boolean = false,
+     val deviceName: String = "Even Realities G2",
++    val glassesDeviceName: String? = null,
++    val ringDeviceName: String? = null,
++    val caseDeviceName: String? = null,
+     val glassesBattery: Int? = null,
+     val ringBattery: Int? = null,
+     val caseBattery: Int? = null,
+     val lastConnectedDevice: String? = null,
+ ) {
+     val isConnected: Boolean
+         get() = isGlassesConnected || isRingConnected || isCaseConnected
+ }
+
++enum class ConnectedDeviceType {
++    GLASSES, CASE, RING
++}
++
+ class GlassesManager(private val context: Context) {
+     private val prefs: SharedPreferences =
+         context.getSharedPreferences("glasses_prefs", Context.MODE_PRIVATE)
+@@ -51,9 +58,12 @@
+     var status by mutableStateOf(
+         GlassesStatus(
+             isGlassesConnected = prefs.getBoolean("is_glasses_connected", false),
+             isRingConnected = prefs.getBoolean("is_ring_connected", false),
+             isCaseConnected = prefs.getBoolean("is_case_connected", false),
+             deviceName = prefs.getString("device_name", "Even Realities G2") ?: "Even Realities G2",
++            glassesDeviceName = prefs.getString("glasses_device_name", null),
++            ringDeviceName = prefs.getString("ring_device_name", null),
++            caseDeviceName = prefs.getString("case_device_name", null),
+             glassesBattery = if (prefs.contains("glasses_battery")) prefs.getInt("glasses_battery", -1) else null,
+             ringBattery = if (prefs.contains("ring_battery")) prefs.getInt("ring_battery", -1) else null,
+             caseBattery = if (prefs.contains("case_battery")) prefs.getInt("case_battery", -1) else null,
+@@ -67,6 +77,7 @@
+     private val bluetoothAdapter = bluetoothManager?.adapter
+     private var glassesGatt: BluetoothGatt? = null
+     private var caseGatt: BluetoothGatt? = null
++    private var ringGatt: BluetoothGatt? = null
+     private var isScanning = false
+
+     // Even Realities G2 BLE Specs based on MentraOS & Open-Source reversed protocol
+@@ -87,17 +98,23 @@
+             val deviceName = device.name ?: result.scanRecord?.deviceName ?: return
+
+             // Connect to Glasses
+             if (deviceName.contains("G2", ignoreCase = true) && glassesGatt == null) {
+                 Log.d("GlassesManager", "Found Glasses: $deviceName")
+-                connectToDevice(device, isGlasses = true)
++                connectToDevice(device, ConnectedDeviceType.GLASSES)
+             }
+
+             // Connect to Case
+             if (deviceName.contains("Case", ignoreCase = true) && caseGatt == null) {
+                 Log.d("GlassesManager", "Found Case: $deviceName")
+-                connectToDevice(device, isGlasses = false)
++                connectToDevice(device, ConnectedDeviceType.CASE)
+             }
+
++            // Connect to Ring
++            if (deviceName.contains("Ring", ignoreCase = true) && ringGatt == null) {
++                Log.d("GlassesManager", "Found Ring: $deviceName")
++                connectToDevice(device, ConnectedDeviceType.RING)
++            }
++
+             // If both are connected, we can stop scanning early
+-            if (glassesGatt != null && caseGatt != null) {
++            if (glassesGatt != null && caseGatt != null && ringGatt != null) {
+                 stopScan()
+             }
+         }
+@@ -111,26 +128,40 @@
+     private val gattCallback = object : BluetoothGattCallback() {
+         @SuppressLint("MissingPermission")
+         override fun onConnectionStateChange(gatt: BluetoothGatt, gattStatus: Int, newState: Int) {
+-            val isGlasses = gatt == glassesGatt
+-            val deviceType = if (isGlasses) "Glasses" else "Case"
++            val deviceType = when (gatt) {
++                glassesGatt -> ConnectedDeviceType.GLASSES
++                caseGatt -> ConnectedDeviceType.CASE
++                ringGatt -> ConnectedDeviceType.RING
++                else -> return
++            }
++            val isGlasses = deviceType == ConnectedDeviceType.GLASSES
+
+             if (gattStatus != BluetoothGatt.GATT_SUCCESS) {
+                 Log.e("GlassesManager", "GATT Error: $gattStatus. Disconnecting...")
+                 gatt.close()
+-                if (isGlasses) glassesGatt = null else caseGatt = null
+                 Handler(Looper.getMainLooper()).post {
+-                    status = status.copy(isConnected = false, isSyncing = false)
++                    when (deviceType) {
++                        ConnectedDeviceType.GLASSES -> { glassesGatt = null; status = status.copy(isGlassesConnected = false, isWorn = false) }
++                        ConnectedDeviceType.CASE -> { caseGatt = null; status = status.copy(isCaseConnected = false) }
++                        ConnectedDeviceType.RING -> { ringGatt = null; status = status.copy(isRingConnected = false) }
++                    }
++                    if (!status.isConnected) {
++                        status = status.copy(isSyncing = false)
++                    }
+                 }
+                 return
+             }
+
+             if (newState == BluetoothProfile.STATE_CONNECTED) {
+                 Log.d("GlassesManager", "GATT Connected to $deviceType.")
++
++                val devName = if (hasBlePermissions()) gatt.device.name ?: deviceType.name else deviceType.name
++
+                 if (isGlasses && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                     Log.d("GlassesManager", "Requesting MTU 512 for display streaming...")
+                     // MentraOS: Delay MTU request slightly after connect to prevent dropping
+                     Handler(Looper.getMainLooper()).postDelayed({
+                         val mtuResult = gatt.requestMtu(512)
+                         if (!mtuResult) {
+                             Log.e("GlassesManager", "requestMtu failed immediately. Discovering services...")
+@@ -141,16 +172,42 @@
+                 } else {
+                     gatt.discoverServices()
+                 }
++
++                Handler(Looper.getMainLooper()).post {
++                    when (deviceType) {
++                        ConnectedDeviceType.GLASSES -> {
++                            prefs.edit { putBoolean("is_glasses_connected", true); putString("glasses_device_name", devName); putString("device_name", devName); putString("last_connected_device", devName) }
++                            status = status.copy(isGlassesConnected = true, glassesDeviceName = devName, deviceName = devName, lastConnectedDevice = devName)
++                        }
++                        ConnectedDeviceType.CASE -> {
++                            prefs.edit { putBoolean("is_case_connected", true); putString("case_device_name", devName) }
++                            status = status.copy(isCaseConnected = true, caseDeviceName = devName)
++                        }
++                        ConnectedDeviceType.RING -> {
++                            prefs.edit { putBoolean("is_ring_connected", true); putString("ring_device_name", devName) }
++                            status = status.copy(isRingConnected = true, ringDeviceName = devName)
++                        }
++                    }
++                    if (glassesGatt != null && caseGatt != null && ringGatt != null) {
++                        status = status.copy(isSyncing = false)
++                    }
++                }
+             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                 Log.d("GlassesManager", "GATT Disconnected from $deviceType")
+-                if (isGlasses) {
+-                    Handler(Looper.getMainLooper()).post {
+-                        status = status.copy(isConnected = false, isWorn = false)
+-                    }
+-                    glassesGatt?.close()
+-                    glassesGatt = null
+-                } else {
+-                    caseGatt?.close()
+-                    caseGatt = null
++                Handler(Looper.getMainLooper()).post {
++                    when (deviceType) {
++                        ConnectedDeviceType.GLASSES -> {
++                            status = status.copy(isGlassesConnected = false, isWorn = false)
++                            glassesGatt?.close(); glassesGatt = null
++                        }
++                        ConnectedDeviceType.CASE -> {
++                            status = status.copy(isCaseConnected = false)
++                            caseGatt?.close(); caseGatt = null
++                        }
++                        ConnectedDeviceType.RING -> {
++                            status = status.copy(isRingConnected = false)
++                            ringGatt?.close(); ringGatt = null
++                        }
++                    }
+                 }
+             }
+         }
+@@ -227,15 +284,24 @@
+             if (gattStatus == BluetoothGatt.GATT_SUCCESS) {
+                 if (characteristic.uuid == BATTERY_LEVEL_CHAR_UUID) {
+                     val battery = characteristic.getIntValue(BluetoothGattCharacteristic.FORMAT_UINT8, 0)
+                     if (battery != null) {
+                         Handler(Looper.getMainLooper()).post {
+-                            if (isGlasses) {
+-                                prefs.edit { putInt("glasses_battery", battery) }
+-                                status = status.copy(glassesBattery = battery)
+-                            } else {
+-                                prefs.edit { putInt("case_battery", battery) }
+-                                status = status.copy(caseBattery = battery)
++                            when (gatt) {
++                                glassesGatt -> {
++                                    prefs.edit { putInt("glasses_battery", battery) }
++                                    status = status.copy(glassesBattery = battery)
++                                }
++                                caseGatt -> {
++                                    prefs.edit { putInt("case_battery", battery) }
++                                    status = status.copy(caseBattery = battery)
++                                }
++                                ringGatt -> {
++                                    prefs.edit { putInt("ring_battery", battery) }
++                                    status = status.copy(ringBattery = battery)
++                                }
+                             }
+                         }
+                     }
+                 }
+@@ -310,14 +376,14 @@
+
+                 Handler(Looper.getMainLooper()).post {
+                     prefs.edit {
+-                        putBoolean("is_connected", true)
++                        putBoolean("is_glasses_connected", true)
+                         putString("device_name", deviceName)
+                         putString("last_connected_device", deviceName)
+                     }
+
+                     status = status.copy(
+-                        isConnected = true,
++                        isGlassesConnected = true,
+                         isSyncing = false,
+                         deviceName = deviceName,
+                         lastConnectedDevice = deviceName
+                     )
+@@ -408,24 +474,27 @@
+
+     @Suppress("DEPRECATION")
+     @SuppressLint("MissingPermission")
+-    private fun connectToDevice(device: BluetoothDevice, isGlasses: Boolean) {
++    private fun connectToDevice(device: BluetoothDevice, deviceType: ConnectedDeviceType) {
+         if (!hasBlePermissions()) return
+         Log.d("GlassesManager", "Initiating connection to ${device.address}...")
+
+         // MentraOS approach: Force LE Transport and wait for bond if necessary
+         if (device.bondState == BluetoothDevice.BOND_NONE) {
+             Log.d("GlassesManager", "Device not bonded. Creating bond...")
+             device.createBond()
+         }
+
+         val gatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+             device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+         } else {
+             device.connectGatt(context, false, gattCallback)
+         }
+
+-        if (isGlasses) {
+-            glassesGatt = gatt
+-        } else {
+-            caseGatt = gatt
++        when (deviceType) {
++            ConnectedDeviceType.GLASSES -> glassesGatt = gatt
++            ConnectedDeviceType.CASE -> caseGatt = gatt
++            ConnectedDeviceType.RING -> ringGatt = gatt
+         }
+     }
+
+     @SuppressLint("MissingPermission")
+     fun disconnectGlasses() {
+-        prefs.edit { putBoolean("is_connected", false) }
+-        status = status.copy(isConnected = false, isSyncing = false, isWorn = false)
++        prefs.edit {
++            putBoolean("is_glasses_connected", false)
++            putBoolean("is_case_connected", false)
++            putBoolean("is_ring_connected", false)
++        }
++        status = status.copy(isGlassesConnected = false, isCaseConnected = false, isRingConnected = false, isSyncing = false, isWorn = false)
+
+         if (hasBlePermissions()) {
+             glassesGatt?.disconnect()
+             caseGatt?.disconnect()
++            ringGatt?.disconnect()
+         }
+     }

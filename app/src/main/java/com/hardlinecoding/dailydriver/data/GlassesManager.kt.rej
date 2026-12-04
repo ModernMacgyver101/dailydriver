@@ -1,0 +1,26 @@
+--- app/src/main/java/com/hardlinecoding/dailydriver/data/GlassesManager.kt
++++ app/src/main/java/com/hardlinecoding/dailydriver/data/GlassesManager.kt
+@@ -34,16 +34,23 @@
+     val isGlassesConnected: Boolean = false,
+     val isRingConnected: Boolean = false,
+     val isCaseConnected: Boolean = false,
+     val isSyncing: Boolean = false,
+     val isWorn: Boolean = false,
+     val deviceName: String = "Even Realities G2",
++    val glassesDeviceName: String? = null,
++    val ringDeviceName: String? = null,
++    val caseDeviceName: String? = null,
+     val glassesBattery: Int? = null,
+     val ringBattery: Int? = null,
+     val caseBattery: Int? = null,
+     val lastConnectedDevice: String? = null,
+ ) {
+     val isConnected: Boolean
+         get() = isGlassesConnected || isRingConnected || isCaseConnected
+ }
+ 
++enum class ConnectedDeviceType {
++    GLASSES, CASE, RING
++}
++
+ class GlassesManager(private val context: Context) {
