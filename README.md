@@ -3,9 +3,9 @@ An advanced companion app for Even Realities G1 & G2 Smart Glasses
 Daily Driver is a comprehensive, open-source Android companion application designed specifically to supercharge the capabilities of the Even Realities G1 and G2 smart glasses, along with their companion Even R1 Ring. Built with Kotlin and Jetpack Compose, the app focuses heavily on privacy, offline capabilities, custom hardware integrations, and on-device AI tools.
 The application entirely replaces the need for the official OEM app by handling everything from initial Bluetooth LE pairing and firmware protocol translation (via the EvenHub and Mentra SDKs), to displaying a highly customizable, always-on smart dashboard directly on your glasses HUD.
 
-<img width="608" height="1341" alt="image" src="https://github.com/user-attachments/assets/26d1c2cf-4714-4e6c-a849-a6295fb7e5de" />
+<img width="408" height="1041" alt="image" src="https://github.com/user-attachments/assets/26d1c2cf-4714-4e6c-a849-a6295fb7e5de" />
 
-<img width="608" height="1341" alt="image" src="https://github.com/user-attachments/assets/597d3b19-8150-4daf-8cb0-1612d55e19f7" />
+<img width="408" height="1041" alt="image" src="https://github.com/user-attachments/assets/597d3b19-8150-4daf-8cb0-1612d55e19f7" />
 
 
 
